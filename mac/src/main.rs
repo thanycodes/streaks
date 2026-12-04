@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_positioner::{Position, WindowExt};
@@ -18,6 +18,7 @@ struct LastBlur(Mutex<Option<Instant>>);
 /// Clicking the tray icon while the popover is open first blurs (hiding it), then delivers the
 /// click. Without this grace period that click would immediately reopen it.
 const REOPEN_GRACE: Duration = Duration::from_millis(250);
+const BACKGROUND_ARG: &str = "--background";
 
 fn toggle_popover(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else { return };
@@ -32,15 +33,19 @@ fn toggle_popover(app: &AppHandle) {
         .ok()
         .and_then(|last| *last)
         .is_some_and(|at| at.elapsed() < REOPEN_GRACE);
-    if just_blurred {
-        return;
+    if !just_blurred {
+        show_popover(&window);
     }
-    // The tray's position is only known once the pointer has been over it; until then
-    // (e.g. the very first ⌃⌥S) open in the top-right corner, where the menu bar icons are.
-    if window.move_window_constrained(Position::TrayBottomCenter).is_err() {
-        let _ = window.move_window(Position::TopRight);
+}
+
+fn show_popover(window: &tauri::WebviewWindow) {
+    if !window.is_visible().unwrap_or(false) {
+        // Until the tray receives a pointer event, open near the menu bar's top-right corner.
+        if window.move_window_constrained(Position::TrayBottomCenter).is_err() {
+            let _ = window.move_window(Position::TopRight);
+        }
+        let _ = window.show();
     }
-    let _ = window.show();
     let _ = window.set_focus();
 }
 
@@ -95,11 +100,19 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 fn main() {
     let shortcut = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyS);
+    let start_in_background = std::env::args_os().any(|arg| arg == BACKGROUND_ARG);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(!start_in_background);
+
+    let mut app = builder
         .manage(LastBlur::default())
         .plugin(tauri_plugin_positioner::init())
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![BACKGROUND_ARG]),
+        ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_shortcut(shortcut)
@@ -113,9 +126,6 @@ fn main() {
         )
         .invoke_handler(tauri::generate_handler![hide_popover, autostart_enabled, set_autostart])
         .setup(|app| {
-            // Menu bar app: no Dock icon, no app menu.
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             build_tray(app.handle())?;
             Ok(())
         })
@@ -127,6 +137,22 @@ fn main() {
                 let _ = window.hide();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Streaks");
+        .build(tauri::generate_context!())
+        .expect("error while building Streaks");
+
+    // Set the policy before macOS activates the app. Switching policies later can blur the popover.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+    app.run(move |app, event| {
+        match event {
+            RunEvent::Ready if !start_in_background => {}
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => {}
+            _ => return,
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            show_popover(&window);
+        }
+    });
 }

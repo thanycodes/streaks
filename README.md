@@ -25,10 +25,11 @@ won't cache itself.
 
 ### On the Mac (menu bar app)
 
-A flame icon in the menu bar opens Streaks in a small popover. ⌃⌥S (Control-Option-S) opens
-or closes it from any app, Escape or a click elsewhere closes it, and right-clicking the icon
-gives you Quit. It stays out of the Dock and can start at login (switch at the bottom of the
-popover, off by default). Needs Rust (`curl https://sh.rustup.rs -sSf | sh`).
+Opening Streaks from Applications shows the popover. You can also open it with the flame
+icon in the menu bar or with ⌃⌥S (Control-Option-S). Escape or a click elsewhere closes the
+popover, and right-clicking the flame gives you Quit. The app stays out of the Dock. To start
+it in the background at login, turn on the switch at the bottom of the popover (off by default).
+Needs Rust (`curl https://sh.rustup.rs -sSf | sh`).
 
 ```bash
 npm run mac:dev      # run it with live reload
